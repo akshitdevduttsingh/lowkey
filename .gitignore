@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+
+# Secrets: every .env file except the empty example
+.env
+.env.*
+!.env.example
+
+# Private: planning notes and my own flashcards
+LOWKEY_PLAN.md
+cards.json
