@@ -7,10 +7,24 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const cyan = (s: string) => `\x1b[36m${s}\x1b[0m`;
 const yellow = (s: string) => `\x1b[33m${s}\x1b[0m`;
 
+/** One short line for the terminal. A tool can provide its own `summary`. */
 function preview(value: unknown): string {
-  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const summary = (value as { summary?: unknown } | null)?.summary;
+  const text =
+    typeof value === "string" ? value : typeof summary === "string" ? summary : JSON.stringify(value);
   const oneLine = text.replace(/\s+/g, " ").trim();
   return oneLine.length > PREVIEW_CHARS ? `${oneLine.slice(0, PREVIEW_CHARS)}…` : oneLine;
+}
+
+/** Says why there is no answer, so the user never sees a blank reply. */
+function explainEmpty(reason: string, rawReason: string | undefined): string {
+  if (rawReason === "RECITATION") {
+    return "(No answer: the model was about to copy published text, so its provider blocked the reply. Ask for a summary or an explanation instead.)";
+  }
+  if (reason === "tool-calls") {
+    return "(No answer yet: the model ran out of steps. Ask it to continue.)";
+  }
+  return `(No answer: the model sent back an empty reply. Reason: ${rawReason ?? reason}.)`;
 }
 
 export interface AgentOptions {
@@ -58,6 +72,9 @@ export function createAgent({ model, tools, instructions }: AgentOptions) {
 
     if (result.steps.length >= MAX_STEPS && result.finalStep.toolCalls.length > 0) {
       console.log(yellow(`  (stopped after ${MAX_STEPS} steps)`));
+    }
+    if (!result.text.trim()) {
+      return explainEmpty(result.finishReason, result.finalStep.rawFinishReason);
     }
     return result.text;
   }

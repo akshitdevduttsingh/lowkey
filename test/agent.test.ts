@@ -1,8 +1,12 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAgent } from "../src/agent.js";
+import { createTools } from "../src/tools.js";
 
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
@@ -17,15 +21,23 @@ const says = (text: string) => ({
   warnings: [],
 });
 
-/** A model reply that asks for the `echo` tool. */
-const callsEcho = (text: string) => ({
-  content: [
-    { type: "tool-call" as const, toolCallId: "1", toolName: "echo", input: JSON.stringify({ text }) },
-  ],
+/** A model reply with no words in it, only a reason. */
+const saysNothing = (unified: "stop" | "content-filter", raw: string) => ({
+  content: [],
+  finishReason: { unified, raw },
+  usage,
+  warnings: [],
+});
+
+/** A model reply that asks for a tool. */
+const callsTool = (toolName: string, input: object) => ({
+  content: [{ type: "tool-call" as const, toolCallId: "1", toolName, input: JSON.stringify(input) }],
   finishReason: { unified: "tool-calls" as const, raw: undefined },
   usage,
   warnings: [],
 });
+
+const callsEcho = (text: string) => callsTool("echo", { text });
 
 const tools = {
   echo: tool({
@@ -77,9 +89,40 @@ describe("agent", () => {
     expect(sent(model, 1)).not.toContain("first try");
   });
 
+  it("sends a tool's picture as an image, and keeps its data out of the terminal", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lowkey-"));
+    await writeFile(join(root, "photo.png"), "pixels");
+    const data = Buffer.from("pixels").toString("base64");
+    const replies: any[] = [callsTool("image", { path: "photo.png" }), says("a cat")];
+    const model = new MockLanguageModelV4({ doGenerate: async () => replies.shift() });
+    const agent = createAgent({ model, tools: createTools(async () => "n", root), instructions: "test" });
+
+    await agent.send("what is in photo.png?");
+    await rm(root, { recursive: true, force: true });
+
+    const toolMessage = model.doGenerateCalls[1]!.prompt.at(-1) as any;
+    expect(toolMessage.content[0].output).toMatchObject({
+      type: "content",
+      value: [{ type: "text" }, { type: "file", mediaType: "image/png", data: { type: "data", data } }],
+    });
+    const printed = log.mock.calls.flat().join("\n");
+    expect(printed).toContain("photo.png (image/png, 1 KB)");
+    expect(printed).not.toContain(data);
+  });
+
+  it("explains a reply blocked for copying published text", async () => {
+    const { agent } = agentWith(() => saysNothing("content-filter", "RECITATION"));
+    expect(await agent.send("what does the page say?")).toContain("copy published text");
+  });
+
+  it("gives the reason for any other empty reply", async () => {
+    const { agent } = agentWith(() => saysNothing("content-filter", "SAFETY"));
+    expect(await agent.send("hi")).toContain("Reason: SAFETY");
+  });
+
   it("stops after 10 steps if the model never finishes", async () => {
     const { agent, model } = agentWith(() => callsEcho("again"));
-    await agent.send("loop");
+    expect(await agent.send("loop")).toContain("ran out of steps");
     expect(model.doGenerateCalls).toHaveLength(10);
     expect(log.mock.calls.flat().join("\n")).toContain("stopped after 10 steps");
   });

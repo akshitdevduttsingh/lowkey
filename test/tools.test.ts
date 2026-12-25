@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,9 +18,9 @@ afterEach(async () => {
 });
 
 /** Runs a tool directly, the way the AI SDK would. */
-function run(name: "read" | "write" | "bash", input: object, ask: Ask = yes): Promise<string> {
+function run(name: "read" | "write" | "bash" | "image", input: object, ask: Ask = yes): Promise<any> {
   const tool = createTools(ask, root)[name] as unknown as {
-    execute: (input: object) => Promise<string>;
+    execute: (input: object) => Promise<any>;
   };
   return tool.execute(input);
 }
@@ -69,6 +69,38 @@ describe("write", () => {
     expect(await run("write", { path: "../escape.txt", content: "x" })).toContain(
       "outside the project folder",
     );
+  });
+});
+
+describe("image", () => {
+  it("returns the picture as base64 with its type", async () => {
+    await writeFile(join(root, "photo.PNG"), "pixels");
+    expect(await run("image", { path: "photo.PNG" })).toEqual({
+      summary: "photo.PNG (image/png, 1 KB)",
+      mediaType: "image/png",
+      data: Buffer.from("pixels").toString("base64"),
+    });
+  });
+
+  it("refuses files that are not images", async () => {
+    await writeFile(join(root, "notes.pdf"), "x");
+    expect(await run("image", { path: "notes.pdf" })).toContain("not a supported image");
+  });
+
+  it("refuses a symlink that only looks like an image", async () => {
+    await writeFile(join(root, ".env"), "KEY=secret");
+    await symlink(join(root, ".env"), join(root, "photo.png"));
+    expect(await run("image", { path: "photo.png" })).toContain("not a supported image");
+  });
+
+  it("refuses images over the size limit", async () => {
+    await writeFile(join(root, "huge.jpg"), "");
+    await truncate(join(root, "huge.jpg"), 8 * 1024 * 1024); // stretch it to 8 MB
+    expect(await run("image", { path: "huge.jpg" })).toBe("Error: huge.jpg is 8.0 MB. The limit is 7 MB.");
+  });
+
+  it("returns an error for a missing image instead of throwing", async () => {
+    expect(await run("image", { path: "nope.png" })).toMatch(/^Error: ENOENT/);
   });
 });
 

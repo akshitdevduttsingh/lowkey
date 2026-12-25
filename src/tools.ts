@@ -1,6 +1,6 @@
 import { exec } from "node:child_process";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, relative, resolve } from "node:path";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, relative, resolve } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
 
@@ -10,6 +10,23 @@ export const ROOT = process.cwd();
 const MAX_READ_CHARS = 20_000;
 const MAX_BASH_OUTPUT_CHARS = 10_000;
 const BASH_TIMEOUT_MS = 30_000;
+const MAX_IMAGE_MB = 7;
+
+/** The image types Gemini accepts, by file extension. */
+const IMAGE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".heic": "image/heic", // iPhone photos
+};
+
+/** What the image tool returns when it works. When it fails, it returns a string. */
+interface ImageResult {
+  summary: string; // for the terminal
+  mediaType: string;
+  data: string; // the picture itself, as base64 text
+}
 
 /** Asks the user a question in the terminal and returns their answer. */
 export type Ask = (question: string) => Promise<string>;
@@ -87,6 +104,45 @@ export function createTools(ask: Ask, root: string = ROOT) {
         } catch (err) {
           return `Error: ${(err as Error).message}`;
         }
+      },
+    }),
+
+    image: tool({
+      description:
+        "Look at an image file (png, jpg, webp or heic). Use this for photos and screenshots; read only works on text.",
+      inputSchema: z.object({
+        path: z.string().describe("Image path, relative to the project folder"),
+      }),
+      execute: async ({ path }): Promise<ImageResult | string> => {
+        try {
+          // Check the real file, so photo.png can't be a link to something else.
+          const full = await realpath(resolve(root, path));
+          const mediaType = IMAGE_TYPES[extname(full).toLowerCase()];
+          if (!mediaType) {
+            return `Error: ${path} is not a supported image (${Object.keys(IMAGE_TYPES).join(", ")}).`;
+          }
+          // Check the size before loading the file into memory.
+          const { size } = await stat(full);
+          if (size > MAX_IMAGE_MB * 1024 * 1024) {
+            return `Error: ${path} is ${(size / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_IMAGE_MB} MB.`;
+          }
+          const data = (await readFile(full)).toString("base64");
+          return { summary: `${path} (${mediaType}, ${Math.ceil(size / 1024)} KB)`, mediaType, data };
+        } catch (err) {
+          return `Error: ${(err as Error).message}`;
+        }
+      },
+      // By default a tool's result reaches the model as text. This sends the
+      // picture as a real image instead, so the model can see it.
+      toModelOutput: ({ output }) => {
+        if (typeof output === "string") return { type: "text", value: output };
+        return {
+          type: "content",
+          value: [
+            { type: "text", text: output.summary },
+            { type: "file", mediaType: output.mediaType, data: { type: "data", data: output.data } },
+          ],
+        };
       },
     }),
 
