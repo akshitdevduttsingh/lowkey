@@ -1,7 +1,11 @@
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { google } from "@ai-sdk/google";
+import pkg from "../package.json" with { type: "json" };
 import { createAgent } from "./agent.js";
+import { banner } from "./banner.js";
+import { describeSkills, findSkills } from "./skills.js";
 import { createTools, ROOT } from "./tools.js";
 
 async function chat(): Promise<void> {
@@ -19,9 +23,11 @@ async function chat(): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask = (question: string) => rl.question(question);
 
+  const skills = await findSkills(ROOT, (message) => console.error(message));
+
   const instructions = `You are lowkey, a helpful assistant running in the user's terminal.
 The project folder is ${ROOT}. Use your tools to look at files and run commands instead of guessing.
-Keep answers short; the user is reading them in a terminal.`;
+Keep answers short; the user is reading them in a terminal.${describeSkills(skills)}`;
 
   const agent = createAgent({
     model: google(modelId),
@@ -29,7 +35,14 @@ Keep answers short; the user is reading them in a terminal.`;
     instructions,
   });
 
-  console.log(`lowkey (${modelId}). Type "exit" or press Ctrl+D to quit.\n`);
+  // The logo needs 24-bit colour. Without it, the banner is plain text.
+  const colour = process.stdout.isTTY && process.stdout.hasColors(2 ** 24);
+  const folder = ROOT.replace(homedir(), "~");
+  console.log(
+    banner([`lowkey ${pkg.version}`, modelId, folder, 'Type "exit" or press Ctrl+D to quit'], colour),
+  );
+
+  if (skills.length > 0) console.log(`Skills: ${skills.map((s) => s.name).join(", ")}\n`);
 
   // Ctrl+D closes the input stream; end the session cleanly.
   rl.on("close", () => {

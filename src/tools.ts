@@ -155,7 +155,7 @@ export function createTools(ask: Ask, root: string = ROOT) {
       execute: async ({ command }) => {
         const answer = await askInTurn(`\n  Run \`${command}\`? (y/n) `);
         if (answer.trim().toLowerCase() !== "y") {
-          return "The user declined to run this command.";
+          return "The user declined to run this command. Do not try to do the same thing another way. Ask what they would like instead.";
         }
         return new Promise<string>((done) => {
           exec(
