@@ -70,5 +70,5 @@ describe("describeSkills", () => {
 it("every skill in this project loads", async () => {
   const skills = await findSkills(process.cwd(), (message) => warnings.push(message));
   expect(warnings).toEqual([]);
-  expect(skills.map((s) => s.name)).toContain("code-explainer");
+  expect(skills.map((s) => s.name)).toEqual(["code-explainer", "study-tutor"]);
 });
