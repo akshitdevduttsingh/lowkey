@@ -18,7 +18,7 @@ async function chat(): Promise<void> {
     process.exit(1);
   }
 
-  const modelId = process.env.MODEL || "gemini-2.5-flash";
+  const modelId = process.env.MODEL || "gemini-3.5-flash";
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask = (question: string) => rl.question(question);
